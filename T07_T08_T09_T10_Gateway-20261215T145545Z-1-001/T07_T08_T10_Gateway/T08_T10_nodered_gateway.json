@@ -1,0 +1,455 @@
+[
+    {
+        "id": "flow_iot_ai_gateway",
+        "type": "tab",
+        "label": "IoT Gateway T08 + T10 + AI",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "aedes_broker_ai",
+        "type": "aedes broker",
+        "z": "flow_iot_ai_gateway",
+        "name": "Trạm MQTT Nội bộ (Aedes)",
+        "mqtt_port": 1883,
+        "mqtt_ws_bind": "port",
+        "mqtt_ws_port": "",
+        "mqtt_ws_path": "",
+        "usetls": false,
+        "x": 180,
+        "y": 60,
+        "wires": [
+            [],
+            []
+        ]
+    },
+    {
+        "id": "in_temp_ai",
+        "type": "mqtt in",
+        "z": "flow_iot_ai_gateway",
+        "name": "Local: Temp",
+        "topic": "sensor/temp",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "mqtt_local_ai",
+        "inputs": 0,
+        "x": 130,
+        "y": 140,
+        "wires": [
+            [
+                "fn_agg_ai"
+            ]
+        ]
+    },
+    {
+        "id": "in_humi_ai",
+        "type": "mqtt in",
+        "z": "flow_iot_ai_gateway",
+        "name": "Local: Humi",
+        "topic": "sensor/humidity",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "mqtt_local_ai",
+        "inputs": 0,
+        "x": 130,
+        "y": 200,
+        "wires": [
+            [
+                "fn_agg_ai"
+            ]
+        ]
+    },
+    {
+        "id": "fn_agg_ai",
+        "type": "function",
+        "z": "flow_iot_ai_gateway",
+        "name": "Gom dữ liệu (T08)",
+        "func": "if (msg.topic === 'sensor/temp') {\n    flow.set('latest_temp', parseFloat(msg.payload));\n} else if (msg.topic === 'sensor/humidity') {\n    flow.set('latest_humi', parseFloat(msg.payload));\n}\n\nlet t = flow.get('latest_temp');\nlet h = flow.get('latest_humi');\n\nif (t !== undefined && h !== undefined) {\n    msg.payload = {\n        temperature: t,\n        humidity: h\n    };\n    return msg;\n}\nreturn null;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 350,
+        "y": 170,
+        "wires": [
+            [
+                "http_req_ai"
+            ]
+        ]
+    },
+    {
+        "id": "http_req_ai",
+        "type": "http request",
+        "z": "flow_iot_ai_gateway",
+        "name": "Gọi AI (Isolation Forest)",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://127.0.0.1:5000/predict",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "authType": "",
+        "x": 580,
+        "y": 170,
+        "wires": [
+            [
+                "fn_save_ai"
+            ]
+        ]
+    },
+    {
+        "id": "fn_save_ai",
+        "type": "function",
+        "z": "flow_iot_ai_gateway",
+        "name": "Lưu Score & Đẩy CoreIOT",
+        "func": "if (msg.payload && msg.payload.anomaly_score !== undefined) {\n    flow.set('anomaly_score', msg.payload.anomaly_score);\n    flow.set('is_anomaly', msg.payload.is_anomaly);\n}\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 830,
+        "y": 170,
+        "wires": [
+            [
+                "out_coreiot_ai",
+                "debug_up_ai"
+            ]
+        ]
+    },
+    {
+        "id": "out_coreiot_ai",
+        "type": "mqtt out",
+        "z": "flow_iot_ai_gateway",
+        "name": "Gửi lên CoreIOT",
+        "topic": "v1/devices/me/telemetry",
+        "qos": "0",
+        "retain": "",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "mqtt_coreiot_ai",
+        "x": 1070,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "debug_up_ai",
+        "type": "debug",
+        "z": "flow_iot_ai_gateway",
+        "name": "Log Telemetry + AI",
+        "active": true,
+        "tosidebar": true,
+        "complete": "payload",
+        "x": 1080,
+        "y": 200,
+        "wires": []
+    },
+    {
+        "id": "in_rpc_ai",
+        "type": "mqtt in",
+        "z": "flow_iot_ai_gateway",
+        "name": "Nhận lệnh RPC CoreIOT",
+        "topic": "v1/devices/me/rpc/request/+",
+        "qos": "0",
+        "datatype": "json",
+        "broker": "mqtt_coreiot_ai",
+        "inputs": 0,
+        "x": 160,
+        "y": 300,
+        "wires": [
+            [
+                "fn_dist_ai",
+                "debug_down_ai"
+            ]
+        ]
+    },
+    {
+        "id": "fn_dist_ai",
+        "type": "function",
+        "z": "flow_iot_ai_gateway",
+        "name": "Phân phối lệnh xuống ESP32",
+        "func": "let method = msg.payload.method;\nlet params = msg.payload.params;\n\nif (method === 'setPump' || method === 'setValue') {\n    let isOn = (params === true || params === 'true' || params === 1);\n    flow.set('relay_state', isOn);\n    msg.topic = 'control/pump';\n    msg.payload = isOn ? 'BẬT' : 'TẮT';\n    return msg;\n}\nreturn null;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 430,
+        "y": 300,
+        "wires": [
+            [
+                "out_local_pump_ai"
+            ]
+        ]
+    },
+    {
+        "id": "out_local_pump_ai",
+        "type": "mqtt out",
+        "z": "flow_iot_ai_gateway",
+        "name": "Phát xuống Local (ESP32)",
+        "topic": "control/pump",
+        "qos": "0",
+        "retain": "",
+        "broker": "mqtt_local_ai",
+        "x": 700,
+        "y": 300,
+        "wires": []
+    },
+    {
+        "id": "debug_down_ai",
+        "type": "debug",
+        "z": "flow_iot_ai_gateway",
+        "name": "Log RPC CoreIOT",
+        "active": true,
+        "tosidebar": true,
+        "complete": "payload",
+        "x": 400,
+        "y": 360,
+        "wires": []
+    },
+    {
+        "id": "http_in_gw_ai",
+        "type": "http in",
+        "z": "flow_iot_ai_gateway",
+        "name": "GET /gateway",
+        "url": "/gateway",
+        "method": "get",
+        "x": 140,
+        "y": 460,
+        "wires": [
+            [
+                "tpl_html_ai"
+            ]
+        ]
+    },
+    {
+        "id": "tpl_html_ai",
+        "type": "template",
+        "z": "flow_iot_ai_gateway",
+        "name": "Web T10 + AI Alert Banner",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "handlebars",
+        "syntax": "plain",
+        "template": "<!DOCTYPE html>\n<html lang='vi'>\n<head>\n  <meta charset='UTF-8'>\n  <meta name='viewport' content='width=device-width, initial-scale=1.0'>\n  <title>Local IoT Gateway (T08 + T10 + AI)</title>\n  <style>\n    * { box-sizing: border-box; margin: 0; padding: 0; }\n    body {\n      font-family: 'Segoe UI', Arial, sans-serif;\n      background: #0f172a;\n      color: #f8fafc;\n      min-height: 100vh;\n      display: flex;\n      align-items: center;\n      justify-content: center;\n      padding: 20px;\n    }\n    .card {\n      background: linear-gradient(145deg, #1e293b, #0f172a);\n      border: 1px solid #334155;\n      border-radius: 22px;\n      padding: 28px;\n      width: 100%;\n      max-width: 460px;\n      box-shadow: 0 20px 45px rgba(0,0,0,0.45);\n      text-align: center;\n    }\n    .badge-top {\n      display: inline-block;\n      font-size: 0.78rem;\n      background: rgba(56, 189, 248, 0.15);\n      color: #38bdf8;\n      border: 1px solid rgba(56, 189, 248, 0.35);\n      padding: 4px 12px;\n      border-radius: 999px;\n      margin-bottom: 10px;\n      font-weight: 600;\n    }\n    h1 { font-size: 1.5rem; margin-bottom: 18px; color: #fff; }\n    .ai-banner {\n      border-radius: 14px;\n      padding: 12px 14px;\n      margin-bottom: 18px;\n      font-size: 0.9rem;\n      font-weight: 600;\n      border: 1px solid #334155;\n      background: rgba(30, 41, 59, 0.85);\n      color: #94a3b8;\n      transition: all 0.3s;\n    }\n    .ai-banner.normal {\n      background: rgba(16, 185, 129, 0.14);\n      border-color: rgba(16, 185, 129, 0.45);\n      color: #34d399;\n    }\n    .ai-banner.anomaly {\n      background: rgba(239, 68, 68, 0.2);\n      border-color: #ef4444;\n      color: #fca5a5;\n      animation: pulse 1.2s infinite;\n    }\n    @keyframes pulse {\n      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }\n      50% { box-shadow: 0 0 18px 4px rgba(239, 68, 68, 0.45); }\n    }\n    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }\n    .box {\n      background: rgba(30, 41, 59, 0.85);\n      border: 1px solid #334155;\n      border-radius: 16px;\n      padding: 18px 12px;\n    }\n    .label { font-size: 0.86rem; color: #94a3b8; margin-bottom: 8px; }\n    .value { font-size: 2rem; font-weight: 700; color: #38bdf8; }\n    .unit { font-size: 0.95rem; font-weight: 500; color: #cbd5e1; }\n    .relay-box {\n      background: rgba(30, 41, 59, 0.85);\n      border: 1px solid #334155;\n      border-radius: 16px;\n      padding: 18px;\n      margin-bottom: 14px;\n    }\n    .relay-btn {\n      width: 100%;\n      padding: 14px 20px;\n      border: none;\n      border-radius: 14px;\n      font-size: 1rem;\n      font-weight: 700;\n      cursor: pointer;\n      transition: all 0.25s;\n      background: #334155;\n      color: #e2e8f0;\n    }\n    .relay-btn.on {\n      background: linear-gradient(135deg, #10b981, #059669);\n      color: #fff;\n      box-shadow: 0 0 18px rgba(16, 185, 129, 0.4);\n    }\n    .footer { font-size: 0.78rem; color: #64748b; }\n  </style>\n</head>\n<body>\n  <div class='card'>\n    <div class='badge-top'>Node-RED Gateway + Isolation Forest</div>\n    <h1>Giám sát & Điều khiển</h1>\n\n    <div id='aiBanner' class='ai-banner'>⏳ Đang chờ điểm đánh giá từ AI...</div>\n\n    <div class='grid'>\n      <div class='box'>\n        <div class='label'>🌡️ Nhiệt độ</div>\n        <div class='value'><span id='temp'>--</span> <span class='unit'>°C</span></div>\n      </div>\n      <div class='box'>\n        <div class='label'>💧 Độ ẩm</div>\n        <div class='value'><span id='hum'>--</span> <span class='unit'>%</span></div>\n      </div>\n    </div>\n\n    <div class='relay-box'>\n      <div class='label'>⚡ Điều khiển Relay / Máy bơm</div>\n      <button id='relayBtn' class='relay-btn' onclick='toggleRelay()'>RELAY: ĐANG TẮT</button>\n    </div>\n    <div class='footer' id='updated'>Cập nhật: --:--:--</div>\n  </div>\n\n  <script>\n    function renderRelay(isOn) {\n      const btn = document.getElementById('relayBtn');\n      btn.className = isOn ? 'relay-btn on' : 'relay-btn';\n      btn.innerText = isOn ? 'RELAY: ĐANG BẬT (Bấm để TẮT)' : 'RELAY: ĐANG TẮT (Bấm để BẬT)';\n    }\n\n    function toggleRelay() {\n      fetch('/api/relay?action=toggle')\n        .then(r => r.json())\n        .then(d => renderRelay(d.relay))\n        .catch(() => {});\n    }\n\n    function updateSensors() {\n      fetch('/api/sensors')\n        .then(r => r.json())\n        .then(d => {\n          if (d.temp !== null && d.temp !== undefined) {\n            document.getElementById('temp').innerText = Number(d.temp).toFixed(1);\n          }\n          if (d.hum !== null && d.hum !== undefined) {\n            document.getElementById('hum').innerText = Number(d.hum).toFixed(1);\n          }\n          const banner = document.getElementById('aiBanner');\n          if (d.anomaly_score !== null && d.anomaly_score !== undefined) {\n            if (d.is_anomaly) {\n              banner.className = 'ai-banner anomaly';\n              banner.innerText = '⚠ CẢNH BÁO: DỮ LIỆU BẤT THƯỜNG! (Score: ' + d.anomaly_score + ')';\n            } else {\n              banner.className = 'ai-banner normal';\n              banner.innerText = '✅ Dữ liệu bình thường (AI Score: ' + d.anomaly_score + ')';\n            }\n          }\n          renderRelay(Boolean(d.relay));\n          document.getElementById('updated').innerText = 'Cập nhật: ' + new Date().toLocaleTimeString();\n        })\n        .catch(() => {});\n    }\n\n    updateSensors();\n    setInterval(updateSensors, 2000);\n  </script>\n\n<script src=\"//code.tidio.co/9g5zxyzu2enq9qbxvjexc92peyphydnq.js\" async></script>\n</body>\n</html>",
+        "output": "str",
+        "x": 400,
+        "y": 460,
+        "wires": [
+            [
+                "http_res_html_ai"
+            ]
+        ]
+    },
+    {
+        "id": "http_res_html_ai",
+        "type": "http response",
+        "z": "flow_iot_ai_gateway",
+        "name": "Trả về HTML",
+        "statusCode": "200",
+        "headers": {
+            "content-type": "text/html; charset=utf-8"
+        },
+        "x": 660,
+        "y": 460,
+        "wires": []
+    },
+    {
+        "id": "http_in_sens_ai",
+        "type": "http in",
+        "z": "flow_iot_ai_gateway",
+        "name": "GET /api/sensors",
+        "url": "/api/sensors",
+        "method": "get",
+        "x": 140,
+        "y": 520,
+        "wires": [
+            [
+                "fn_get_sens_ai"
+            ]
+        ]
+    },
+    {
+        "id": "fn_get_sens_ai",
+        "type": "function",
+        "z": "flow_iot_ai_gateway",
+        "name": "Đọc Sensor + AI Score",
+        "func": "msg.payload = {\n    temp: flow.get('latest_temp') ?? null,\n    hum: flow.get('latest_humi') ?? null,\n    relay: flow.get('relay_state') ?? false,\n    anomaly_score: flow.get('anomaly_score') ?? null,\n    is_anomaly: flow.get('is_anomaly') ?? false\n};\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 390,
+        "y": 520,
+        "wires": [
+            [
+                "http_res_json_ai"
+            ]
+        ]
+    },
+    {
+        "id": "http_in_relay_ai",
+        "type": "http in",
+        "z": "flow_iot_ai_gateway",
+        "name": "GET /api/relay",
+        "url": "/api/relay",
+        "method": "get",
+        "x": 140,
+        "y": 580,
+        "wires": [
+            [
+                "fn_toggle_ai"
+            ]
+        ]
+    },
+    {
+        "id": "fn_toggle_ai",
+        "type": "function",
+        "z": "flow_iot_ai_gateway",
+        "name": "Đảo Relay & Gửi MQTT",
+        "func": "let current = flow.get('relay_state') || false;\nlet next = !current;\nflow.set('relay_state', next);\n\nlet resMsg = msg;\nresMsg.payload = { relay: next };\n\nlet mqttMsg = {\n    topic: 'control/pump',\n    payload: next ? 'BẬT' : 'TẮT'\n};\n\nreturn [resMsg, mqttMsg];",
+        "outputs": 2,
+        "noerr": 0,
+        "x": 390,
+        "y": 580,
+        "wires": [
+            [
+                "http_res_json_ai"
+            ],
+            [
+                "out_web_relay_ai"
+            ]
+        ]
+    },
+    {
+        "id": "http_res_json_ai",
+        "type": "http response",
+        "z": "flow_iot_ai_gateway",
+        "name": "Trả về JSON",
+        "statusCode": "200",
+        "headers": {
+            "content-type": "application/json"
+        },
+        "x": 660,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "out_web_relay_ai",
+        "type": "mqtt out",
+        "z": "flow_iot_ai_gateway",
+        "name": "Gửi lệnh Relay (Web)",
+        "topic": "control/pump",
+        "qos": "0",
+        "retain": "",
+        "broker": "mqtt_local_ai",
+        "x": 680,
+        "y": 600,
+        "wires": []
+    },
+    {
+        "id": "inject_fake_sensor",
+        "type": "inject",
+        "z": "flow_iot_ai_gateway",
+        "name": "Giả lập ESP32 (5s)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "5",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "1",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 200,
+        "y": 680,
+        "wires": [
+            [
+                "fn_fake_data"
+            ]
+        ]
+    },
+    {
+        "id": "fn_fake_data",
+        "type": "function",
+        "z": "flow_iot_ai_gateway",
+        "name": "Tạo Temp & Humi Random",
+        "func": "// Lấy giá trị trước đó (mặc định ban đầu: 29.0°C, 65.0%)\nlet temp = context.get('sim_temp') ?? 29.0;\nlet humi = context.get('sim_humi') ?? 65.0;\nlet spikeSteps = context.get('spike_steps') ?? 0;\n\nif (spikeSteps > 0) {\n    // Đang trong đợt bất thường (kéo dài 2-3 chu kỳ rồi tự hạ dần)\n    temp += (Math.random() - 0.3) * 0.6;\n    humi += (Math.random() - 0.3) * 1.5;\n    spikeSteps--;\n} else if (Math.random() < 0.08) {\n    // ~8% cơ hội bắt đầu một đợt bất thường để test AI\n    temp = 37.5 + Math.random() * 4.5;\n    humi = 84.0 + Math.random() * 8.0;\n    spikeSteps = 2;\n} else {\n    // Dao động mượt như cảm biến thật + tự kéo nhẹ về mức bình thường (29°C / 65%)\n    temp += (Math.random() - 0.5) * 0.6 + (29.0 - temp) * 0.15;\n    humi += (Math.random() - 0.5) * 1.8 + (65.0 - humi) * 0.15;\n}\n\n// Giới hạn biên hợp lý và làm tròn 1 chữ số thập phân\ntemp = Math.min(45, Math.max(22, +temp.toFixed(1)));\nhumi = Math.min(98, Math.max(35, +humi.toFixed(1)));\n\ncontext.set('sim_temp', temp);\ncontext.set('sim_humi', humi);\ncontext.set('spike_steps', spikeSteps);\n\nlet msgTemp = { topic: 'sensor/temp', payload: String(temp) };\nlet msgHumi = { topic: 'sensor/humidity', payload: String(humi) };\n\nreturn [[msgTemp, msgHumi]];",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 680,
+        "wires": [
+            [
+                "mqtt_out_fake"
+            ]
+        ]
+    },
+    {
+        "id": "mqtt_out_fake",
+        "type": "mqtt out",
+        "z": "flow_iot_ai_gateway",
+        "name": "Bắn vào Local Broker",
+        "topic": "",
+        "qos": "0",
+        "retain": "",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "mqtt_local_ai",
+        "x": 710,
+        "y": 680,
+        "wires": []
+    },
+    {
+        "id": "mqtt_local_ai",
+        "type": "mqtt-broker",
+        "name": "Localhost Broker",
+        "broker": "localhost",
+        "port": "1883",
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true
+    },
+    {
+        "id": "mqtt_coreiot_ai",
+        "type": "mqtt-broker",
+        "name": "CoreIOT Cloud",
+        "broker": "app.coreiot.io",
+        "port": "1883",
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "a39a09d3f33e8ae2",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-contrib-aedes": "1.4.0"
+        }
+    }
+]
